@@ -32,6 +32,7 @@ switch:
     pin:
       number: GPIO13
     id: relay3
+    
 
 script:
   - id: relay3_failsafe
