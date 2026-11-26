@@ -32,6 +32,13 @@ switch:
     pin:
       number: GPIO13
     id: relay3
+
+script:
+  - id: relay3_failsafe
+    mode: restart
+    then:
+      - delay: 120s          # longer than HA's 50s fill, so HA stays in charge
+      - switch.turn_off: relay3
       
 light:
 # Blue LED PWM
