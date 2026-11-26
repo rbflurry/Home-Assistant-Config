@@ -189,15 +189,6 @@
       {% set dummy = states("sensor.date") %} {{(95-((as_timestamp(utcnow()) - as_timestamp("2019-04-15T00:00:00-05:00"))
       / 604800)|int * 5 )}}
 - sensor:
-  - default_entity_id: sensor.car_wash_clean
-    state: >-
-      {% if is_state('binary_sensor.car_wash', 'on') %}
-        yes
-      {% else %}
-        no
-      {% endif %}
-    name: car_wash_clean
-- sensor:
   - default_entity_id: sensor.smoke_status
     icon: >-
       {% set alarm = states('sensor.smoke_and_carbon_monoxide_alarm_alarmtype') |
@@ -338,12 +329,6 @@
       {% set direction = ['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW','N']
       %} {% set degree = states('sensor.pws_5in1_wind_direction')|float %} {{ direction[((degree+11.25)/22.5)|int]
       }}
-- sensor:
-  - default_entity_id: sensor.alarm_time
-    name: Alarm Time
-    state: >-
-      {{ "%0.02d:%0.02d" | format(states("input_number.alarm_hour") | int, states("input_number.alarm_minutes")
-      | int) }}
 - sensor:
   - default_entity_id: sensor.second_alarm_time
     name: Second Alarm Time

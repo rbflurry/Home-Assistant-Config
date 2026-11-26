@@ -614,8 +614,9 @@
   mode: single
 - id: '1667185001857'
   alias: Vacation Lights
-  description: ''
-  trigger:
+  description: While vacation mode is on, runs lights on a sunset-based schedule.
+    Each step waits a random 0-20 min so the timing differs every night.
+  triggers:
   - platform: sun
     event: sunset
     offset: -00:38:00
@@ -632,47 +633,75 @@
     event: sunset
     offset: +03:25:00
     id: bed room off
-  condition:
+  - platform: sun
+    event: sunset
+    offset: +00:20:00
+    id: upstairs on
+  - platform: sun
+    event: sunset
+    offset: +02:45:00
+    id: upstairs off
+  conditions:
   - condition: state
     entity_id: input_boolean.vacation_mode
     state: 'on'
-  action:
+  actions:
+  - delay:
+      minutes: '{{ range(0, 21) | random }}'
+    alias: Random 0-20 min jitter
   - choose:
     - conditions:
       - condition: trigger
         id: living room on
       sequence:
-      - service: homeassistant.turn_on
-        data: {}
+      - data: {}
         target:
           entity_id: switch.wink_hallway_switch
+        action: homeassistant.turn_on
     - conditions:
       - condition: trigger
         id: living room off
       sequence:
-      - service: homeassistant.turn_off
-        data: {}
+      - data: {}
         target:
           entity_id: switch.wink_hallway_switch
+        action: homeassistant.turn_off
     - conditions:
       - condition: trigger
         id: bed room on
       sequence:
-      - service: homeassistant.turn_on
-        data: {}
+      - data: {}
         target:
           entity_id:
           - light.wink_bed_room
           - switch.relay1
+        action: homeassistant.turn_on
     - conditions:
       - condition: trigger
         id: bed room off
       sequence:
-      - service: homeassistant.turn_off
-        data: {}
+      - data: {}
         target:
           entity_id: light.wink_bed_room
-  mode: single
+        action: homeassistant.turn_off
+    - conditions:
+      - condition: trigger
+        id: upstairs on
+      sequence:
+      - data: {}
+        target:
+          entity_id: light.sengled_e11_g13_035c3bc7_1
+        action: homeassistant.turn_on
+    - conditions:
+      - condition: trigger
+        id: upstairs off
+      sequence:
+      - data: {}
+        target:
+          entity_id: light.sengled_e11_g13_035c3bc7_1
+        action: homeassistant.turn_off
+  mode: parallel
+  max: 10
 - id: '1667185720938'
   alias: No one is home , turn the lights on
   description: ''
@@ -1493,22 +1522,65 @@
   mode: single
 - id: '1721842648143'
   alias: Winnie is down
-  description: ''
+  description: Alerts when the Winnebago ESP has been unavailable for 5 minutes, with
+    the last known temperature and humidity. Sends a back-online message only for
+    outages that lasted 5+ minutes, so short Wi-Fi blips stay quiet. Last readings
+    come from 'Winnie save last temp and humidity'.
   triggers:
-  - trigger: state
-    entity_id:
-    - binary_sensor.motorhome_winnebago_esp_winnebago_temp_status
-    to:
+  - entity_id: binary_sensor.motorhome_winnebago_esp_winnebago_temp_status
+    for:
+      hours: 0
+      minutes: 5
+      seconds: 0
+    id: down
+    to: unavailable
+    trigger: state
+  - entity_id: binary_sensor.motorhome_winnebago_esp_winnebago_temp_status
+    from:
     - unavailable
+    - unknown
+    id: back
+    not_to:
+    - unavailable
+    - unknown
+    trigger: state
   conditions: []
   actions:
-  - metadata: {}
-    data:
-      message: Winnie is down
-      entity_id:
-      - notify.telegram_bot_700554930_356616190_2
-    action: telegram_bot.send_message
-  mode: single
+  - choose:
+    - conditions:
+      - condition: trigger
+        id: down
+      sequence:
+      - action: telegram_bot.send_message
+        data:
+          entity_id:
+          - notify.telegram_bot_700554930_356616190_2
+          message: "\U0001F534 Winnie is down — offline since {{ as_timestamp(trigger.to_state.last_changed)
+            | timestamp_custom('%-I:%M %p') }}.\nLast reading: {{ states('input_number.winnie_last_temp')
+            | float | round(1) }}°F, {{ states('input_number.winnie_last_humidity')
+            | float | round(0) | int }}% humidity."
+        metadata: {}
+    - conditions:
+      - condition: trigger
+        id: back
+      - condition: template
+        value_template: '{{ as_timestamp(trigger.to_state.last_changed) - as_timestamp(trigger.from_state.last_changed)
+          >= 300 }}'
+      sequence:
+      - variables:
+          down_secs: '{{ (as_timestamp(trigger.to_state.last_changed) - as_timestamp(trigger.from_state.last_changed))
+            | int }}'
+      - action: telegram_bot.send_message
+        data:
+          entity_id:
+          - notify.telegram_bot_700554930_356616190_2
+          message: "\U0001F7E2 Winnie is back online after {% set h = (down_secs //
+            3600) | int %}{% set m = ((down_secs % 3600) // 60) | int %}{{ (h ~ 'h
+            ' if h > 0 else '') ~ m ~ 'm' }}.\nNow: {{ states('sensor.motorhome_winnebago_temperature')
+            }}°F, {{ states('sensor.motorhome_winnebago_humidity') | float(0) | round(0)
+            | int }}% humidity."
+        metadata: {}
+  mode: queued
 - id: '1721842715748'
   alias: Winnie above temp
   description: ''
@@ -1760,64 +1832,90 @@
 - id: '1723553563824'
   alias: Vacation mode by Date
   description: ''
-  trigger:
+  triggers:
   - platform: time
     at: input_datetime.vacation_mode_on_date
     id: start_vacation
   - platform: time
     at: input_datetime.vacation_mode_off_date
     id: stop_vacation
-  condition: []
-  action:
+  conditions: []
+  actions:
   - choose:
     - conditions:
       - condition: trigger
         id:
         - start_vacation
       sequence:
-      - service: input_boolean.turn_on
-        metadata: {}
+      - metadata: {}
         data: {}
         target:
           entity_id: input_boolean.vacation_mode
+        action: input_boolean.turn_on
     - conditions:
       - condition: trigger
         id:
         - stop_vacation
       sequence:
-      - service: input_boolean.turn_off
-        metadata: {}
+      - condition: state
+        entity_id: input_boolean.vacation_mode
+        state: 'on'
+      - metadata: {}
         data: {}
         target:
           entity_id: input_boolean.vacation_mode
+        action: input_boolean.turn_off
+      - action: telegram_bot.send_message
+        data:
+          entity_id:
+          - notify.telegram_bot_700554930_618533989
+          message: "\U0001F5D3️ Vacation mode turned OFF: scheduled end date reached.
+            Hot water and normal home automations are back on."
+          inline_keyboard:
+          - - - ↩️ Undo (turn back on)
+              - /vacation_on
+            - - "\U0001F44D OK"
+              - /vacation_ok
   mode: single
 - id: '1733194797400'
   alias: Turn off vacation mode towards home
-  description: ''
+  description: Turns off vacation mode when Ryan crosses inside ~50 mi heading home
+    (numeric_state only fires on the downward crossing), or arrives home. Vacation
+    mode must have been on 4h+ so the outbound drive can't trip it.
   triggers:
-  - entity_id:
-    - sensor.home_ryan_direction_of_travel
-    to: towards
-    for:
-      hours: 2
-      minutes: 0
-      seconds: 0
-    trigger: state
-    enabled: false
-  - entity_id:
-    - sensor.home_ryan_distance
-    below: 500000
+  - below: 264000
+    entity_id: sensor.home_ryan_distance
+    id: within_50mi
     trigger: numeric_state
+  - entity_id: sensor.home_ryan_direction_of_travel
+    id: arrived
+    to: arrived
+    trigger: state
   conditions:
   - condition: state
     entity_id: input_boolean.vacation_mode
+    for:
+      hours: 4
+      minutes: 0
+      seconds: 0
     state: 'on'
   actions:
   - action: input_boolean.turn_off
-    metadata: {}
-    data: {}
     target:
       entity_id: input_boolean.vacation_mode
+  - action: telegram_bot.send_message
+    data:
+      entity_id:
+      - notify.telegram_bot_700554930_618533989
+      message: "\U0001F3E0 Vacation mode turned OFF: {{ 'Ryan is within 50 mi and
+        heading home' if trigger.id == 'within_50mi' else 'Ryan arrived home' }} ({{
+        (states('sensor.home_ryan_distance') | float(0) / 5280) | round(0) | int }}
+        mi out). Hot water and normal home automations are back on."
+      inline_keyboard:
+      - - - ↩️ Undo (turn back on)
+          - /vacation_on
+        - - "\U0001F44D OK"
+          - /vacation_ok
   mode: single
 - id: '1735236054380'
   alias: Furnace On - Woodstove Off
@@ -1917,9 +2015,13 @@
   mode: single
 - id: '1741533565068'
   alias: Chicken - New Water
-  description: ''
+  description: Fills the watering hole at sunrise, retries at 10:00 if it was too
+    cold, and runs a timed 50s fill when the spigot is turned on by hand. Too cold
+    = temp sensor unavailable (MQTT expire_after 3600 covers outages), under 32.1F
+    now, or under 28F in the last 3h (line likely still frozen).
   triggers:
   - event: sunrise
+    id: sunrise
     offset: 0
     trigger: sun
   - at: '10:00:00'
@@ -1927,18 +2029,20 @@
     trigger: time
   - entity_id:
     - switch.ahr_085_2_relay3
+    id: manual
     to: 'on'
     trigger: state
   conditions:
   - condition: state
+    enabled: false
     entity_id: switch.bathroom_fan
     state: unavailable
-    enabled: false
   - condition: state
     entity_id: input_boolean.chicken_frozen
     state: 'off'
   actions:
-  - if:
+  - alias: Automation disabled but spigot on - remind
+    if:
     - condition: state
       entity_id: input_boolean.chicken_water_automations
       state: 'off'
@@ -1946,91 +2050,123 @@
       entity_id: switch.ahr_085_2_relay3
       state: 'on'
     then:
-    - data:
-        message: Chicken Water Automation Disabled - Please remember to turn off water
+    - action: telegram_bot.send_message
+      data:
         entity_id:
         - notify.telegram_bot_700554930_356616190_2
-      action: telegram_bot.send_message
+        message: Chicken Water Automation Disabled - Please remember to turn off water
     - stop: Disabled
-  - if:
+  - alias: Spigot unavailable
+    if:
     - condition: state
       entity_id: switch.ahr_085_2_relay3
       state: unavailable
     then:
-    - data:
-        message: Chicken Water Automation - Spigot is unavailable
+    - action: telegram_bot.send_message
+      data:
         entity_id:
         - notify.telegram_bot_700554930_356616190_2
-      action: telegram_bot.send_message
-    - data: {}
+        message: Chicken Water Automation - Spigot is unavailable
+    - action: homeassistant.turn_on
+      data: {}
       target:
         entity_id: input_boolean.chickens_need_watering
-      action: homeassistant.turn_on
     - stop: Spigot Unavailable
-  - if:
+  - alias: Automation disabled
+    if:
     - condition: state
       entity_id: input_boolean.chicken_water_automations
       state: 'off'
     then:
-    - data: {}
+    - action: homeassistant.turn_on
+      data: {}
       target:
         entity_id: input_boolean.chickens_need_watering
-      action: homeassistant.turn_on
     - stop: Disabled
-  - if:
-    - condition: and
-      conditions:
-      - condition: numeric_state
-        entity_id: sensor.pws_5in1_temperature
-        below: 32.1
+  - alias: 10:00 retry - skip if already watered today
+    if:
+    - condition: trigger
+      id: '10'
+    - condition: template
+      value_template: '{{ (states(''input_datetime.chicken_last_water'') | as_datetime).date()
+        == now().date() }}'
     then:
-    - if:
+    - stop: Already watered today
+  - alias: Too cold (scheduled runs only - manual fills skip this)
+    if:
+    - condition: not
+      conditions:
       - condition: trigger
-        id: '10'
-      then:
-      - data: {}
+        id: manual
+    - condition: or
+      conditions:
+      - condition: state
+        entity_id: sensor.pws_5in1_temperature
+        state:
+        - unavailable
+        - unknown
+      - below: 32.1
+        condition: numeric_state
+        entity_id: sensor.pws_5in1_temperature
+      - below: 28
+        condition: numeric_state
+        entity_id: sensor.outside_temp_low_3h
+    then:
+    - else:
+      - action: homeassistant.turn_on
+        data: {}
         target:
           entity_id: input_boolean.chickens_need_watering
-        action: homeassistant.turn_on
-      enabled: false
-    - action: telegram_bot.send_message
-      metadata: {}
-      data:
-        message: It was too cold to water the chickens, do it yourself.
-        entity_id:
-        - notify.telegram_bot_700554930_618533989
-        - notify.telegram_bot_700554930_664122562
+      - action: telegram_bot.send_message
+        data:
+          entity_id:
+          - notify.telegram_bot_700554930_618533989
+          - notify.telegram_bot_700554930_664122562
+          message: Still too cold to water the chickens ({{ states('sensor.pws_5in1_temperature')
+            }}°F now, {{ states('sensor.outside_temp_low_3h') }}°F low in last 3h).
+            Please do it yourself.
+      if:
+      - condition: trigger
+        id: sunrise
+      then:
+      - action: telegram_bot.send_message
+        data:
+          entity_id:
+          - notify.telegram_bot_700554930_356616190_2
+          message: Too cold to water the chickens at sunrise ({{ states('sensor.pws_5in1_temperature')
+            }}°F now, {{ states('sensor.outside_temp_low_3h') }}°F low in last 3h).
+            Will retry at 10:00.
     - stop: Too Cold.
-  - data:
-      message: Filling the Watering Hole
+  - action: telegram_bot.send_message
+    data:
       entity_id:
       - notify.telegram_bot_700554930_356616190_2
-    action: telegram_bot.send_message
-  - data: {}
+      message: Filling the Watering Hole
+  - action: switch.turn_on
+    data: {}
     target:
       entity_id:
       - switch.ahr_085_2_relay3
-    action: switch.turn_on
   - delay:
       hours: 0
+      milliseconds: 0
       minutes: 0
       seconds: 50
-      milliseconds: 0
-  - data: {}
+  - action: switch.turn_off
+    data: {}
     target:
       entity_id:
       - switch.ahr_085_2_relay3
-    action: switch.turn_off
-  - data:
+  - action: automation.trigger
+    data:
       skip_condition: true
     target:
       entity_id: automation.tag_chicken_water_is_scanned
-    action: automation.trigger
-  - data:
-      message: The Watering Hole Is Full
+  - action: telegram_bot.send_message
+    data:
       entity_id:
       - notify.telegram_bot_700554930_356616190_2
-    action: telegram_bot.send_message
+      message: The Watering Hole Is Full
   max_exceeded: silent
   mode: single
 - id: '1743014589123'
@@ -3762,4 +3898,387 @@
   - action: alert.turn_off
     target:
       entity_id: alert.chores
+  mode: single
+- id: '1795659458851'
+  alias: Vacation mode Telegram buttons
+  description: Handles the inline buttons on vacation-mode Telegram messages (reminder,
+    auto-off notice, return-date picker).
+  triggers:
+  - event_data:
+      data: /vacation_on
+    event_type: telegram_callback
+    id: 'on'
+    trigger: event
+  - event_data:
+      data: /vacation_ok
+    event_type: telegram_callback
+    id: ok
+    trigger: event
+  - event_data:
+      data: /vacation_dismiss
+    event_type: telegram_callback
+    id: dismiss
+    trigger: event
+  - trigger: event
+    event_type: telegram_callback
+    event_data:
+      data: /vac_end_1
+    id: end
+  - trigger: event
+    event_type: telegram_callback
+    event_data:
+      data: /vac_end_2
+    id: end
+  - trigger: event
+    event_type: telegram_callback
+    event_data:
+      data: /vac_end_3
+    id: end
+  - trigger: event
+    event_type: telegram_callback
+    event_data:
+      data: /vac_end_5
+    id: end
+  - trigger: event
+    event_type: telegram_callback
+    event_data:
+      data: /vac_end_7
+    id: end
+  actions:
+  - choose:
+    - conditions:
+      - condition: trigger
+        id: 'on'
+      sequence:
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.vacation_mode
+      - action: telegram_bot.answer_callback_query
+        data:
+          callback_query_id: '{{ trigger.event.data.id }}'
+          message: Vacation mode ON
+          show_alert: false
+      - action: telegram_bot.edit_message
+        data:
+          chat_id: '{{ trigger.event.data.chat_id }}'
+          message: '{{ trigger.event.data.message.text }}
+
+
+            ✅ Vacation mode turned ON.'
+          message_id: '{{ trigger.event.data.message.message_id }}'
+    - conditions:
+      - condition: trigger
+        id:
+        - ok
+        - dismiss
+      sequence:
+      - action: telegram_bot.answer_callback_query
+        data:
+          callback_query_id: '{{ trigger.event.data.id }}'
+          message: OK
+          show_alert: false
+      - action: telegram_bot.edit_message
+        data:
+          chat_id: '{{ trigger.event.data.chat_id }}'
+          message: "{{ trigger.event.data.message.text }}\n\n\U0001F44D {{ 'Left as
+            is.' if trigger.id == 'ok' else 'Dismissed, vacation mode left off.' }}"
+          message_id: '{{ trigger.event.data.message.message_id }}'
+    - conditions:
+      - condition: trigger
+        id: end
+      sequence:
+      - variables:
+          days: '{{ trigger.event.data.data.split(''_'')[-1] | int }}'
+          end_dt: '{{ (today_at(''10:00'') + timedelta(days=days)).strftime(''%Y-%m-%d
+            %H:%M:%S'') }}'
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.vacation_mode_off_date
+        data:
+          datetime: '{{ end_dt }}'
+      - action: telegram_bot.answer_callback_query
+        data:
+          callback_query_id: '{{ trigger.event.data.id }}'
+          message: Return date set
+          show_alert: false
+      - action: telegram_bot.edit_message
+        data:
+          message_id: '{{ trigger.event.data.message.message_id }}'
+          chat_id: '{{ trigger.event.data.chat_id }}'
+          message: '{{ trigger.event.data.message.text }}
+
+
+            ✅ Return set: {{ as_datetime(end_dt).strftime(''%a %b %-d'') }}. Vacation
+            mode ends at 10 AM that day (or sooner if you head home early).'
+  max: 5
+  mode: queued
+- id: '1795659484156'
+  alias: Vacation mode reminder
+  description: Asks on Telegram whether to turn on vacation mode when the house has
+    been empty a long time, or when Ryan has been 50+ mi away for an hour with nobody
+    home.
+  triggers:
+  - entity_id: zone.home
+    for:
+      hours: 8
+    id: empty_8h
+    to: '0'
+    trigger: state
+  - above: 264000
+    entity_id: sensor.home_ryan_distance
+    for:
+      hours: 1
+    id: far_away
+    trigger: numeric_state
+  conditions:
+  - condition: state
+    entity_id: input_boolean.vacation_mode
+    state: 'off'
+  - condition: state
+    entity_id: input_boolean.house_guest
+    state: 'off'
+  - condition: state
+    entity_id: zone.home
+    state: '0'
+  actions:
+  - action: telegram_bot.send_message
+    data:
+      entity_id:
+      - notify.telegram_bot_700554930_618533989
+      inline_keyboard:
+      - - - ✅ Yes, turn it on
+          - /vacation_on
+        - - ❌ Not now
+          - /vacation_dismiss
+      message: "\U0001F9F3 {{ 'Nobody has been home for 8+ hours' if trigger.id ==
+        'empty_8h' else 'Ryan has been ' ~ ((states(\"sensor.home_ryan_distance\")
+        | float(0) / 5280) | round(0) | int) ~ ' mi from home for over an hour and
+        nobody is home' }}. Turn on vacation mode? (Hot water off, vacation lights,
+        TV guard.)"
+  mode: single
+- id: '1795659484630'
+  alias: Vacation daily house report
+  description: While vacation mode is on, sends a daily Telegram status of the house
+    at 7 PM.
+  triggers:
+  - at: '19:00:00'
+    trigger: time
+  conditions:
+  - condition: state
+    entity_id: input_boolean.vacation_mode
+    state: 'on'
+  actions:
+  - variables:
+      covers:
+      - cover.ratfirstbay_door
+      - cover.ratsecondbay_door
+      - cover.ratthirdbay_door
+      doors:
+      - binary_sensor.front_door
+      - binary_sensor.wink_back_door_opened
+      - binary_sensor.basement_door
+      - binary_sensor.garage_entry_door
+      open_covers: '{{ covers | reject(''is_state'', ''closed'') | map(''state_attr'',
+        ''friendly_name'') | list }}'
+      open_doors: '{{ doors | select(''is_state'', ''on'') | map(''state_attr'', ''friendly_name'')
+        | list }}'
+  - action: telegram_bot.send_message
+    data:
+      disable_notification: true
+      entity_id:
+      - notify.telegram_bot_700554930_618533989
+      message: "\U0001F3E1 Daily house report (vacation mode)\n\U0001F321️ Inside
+        {{ states('sensor.home_temperature') }}° (heat set {{ state_attr('climate.home',
+        'temperature') }}°) / Outside {{ states('sensor.pws_5in1_temperature') }}°\n\U0001F6AA
+        Doors: {{ open_doors | join(', ') if open_doors else 'all closed' }}\n\U0001F697
+        Garage: {{ open_covers | join(', ') ~ ' not closed' if open_covers else 'all
+        closed' }}\n\U0001F414 Coop door: {{ states('cover.chicken_door') }}\n\U0001F6BF
+        Hot water: {{ states('switch.wink_zwaveoutlet') }}\n\U0001F5D3️ Vacation ends:
+        {{ as_timestamp(states('input_datetime.vacation_mode_off_date')) | timestamp_custom('%a
+        %b %-d, %-I:%M %p') if as_datetime(states('input_datetime.vacation_mode_off_date'))
+        and as_datetime(states('input_datetime.vacation_mode_off_date')) | as_local
+        > now() else 'not scheduled (will turn off when you head home)' }}"
+  mode: single
+- id: '1795659797721'
+  alias: Vacation mode ask return date
+  description: When vacation mode turns on without a future end date, asks on Telegram
+    when you'll be back. Nudges once after 4h if still unset.
+  triggers:
+  - entity_id: input_boolean.vacation_mode
+    from: 'off'
+    to: 'on'
+    trigger: state
+  actions:
+  - alias: Only ask if no future end date is set
+    condition: template
+    value_template: '{% set e = as_datetime(states(''input_datetime.vacation_mode_off_date''))
+      %}{{ e is none or e | as_local <= now() }}'
+  - action: telegram_bot.send_message
+    data:
+      entity_id:
+      - notify.telegram_bot_700554930_618533989
+      inline_keyboard: '{{ kb }}'
+      message: '{{ msg }}'
+  - continue_on_timeout: true
+    timeout:
+      hours: 4
+    wait_template: '{% set e = as_datetime(states(''input_datetime.vacation_mode_off_date''))
+      %}{{ e is not none and e | as_local > now() }}'
+  - if:
+    - condition: template
+      value_template: '{{ not wait.completed }}'
+    - condition: state
+      entity_id: input_boolean.vacation_mode
+      state: 'on'
+    then:
+    - action: telegram_bot.send_message
+      data:
+        entity_id:
+        - notify.telegram_bot_700554930_618533989
+        inline_keyboard: '{{ kb }}'
+        message: '⏰ Still no return date set.
+
+          {{ msg }}'
+  mode: restart
+  variables:
+    kb:
+    - - - Tomorrow
+        - /vac_end_1
+      - - 2 days
+        - /vac_end_2
+      - - 3 days
+        - /vac_end_3
+    - - - 5 days
+        - /vac_end_5
+      - - 1 week
+        - /vac_end_7
+    msg: "\U0001F9F3 Vacation mode is ON. When will you be back?\nTap a button, or
+      reply with a date like 12/1. Vacation mode ends at 10 AM that day (or sooner
+      if you head home early)."
+- id: '1795659799011'
+  alias: Vacation return date by text
+  description: While vacation mode is on, a Telegram reply like '12/1' sets the vacation
+    end to 10 AM that day (past dates roll to next year).
+  triggers:
+  - event_type: telegram_text
+    trigger: event
+  conditions:
+  - condition: state
+    entity_id: input_boolean.vacation_mode
+    state: 'on'
+  - condition: template
+    value_template: '{{ trigger.event.data.text | trim is match(''^\d{1,2}/\d{1,2}$'')
+      }}'
+  actions:
+  - variables:
+      end_dt: '{% set t = trigger.event.data.text | trim %}{% set m = t.split(''/'')[0]|int
+        %}{% set d = t.split(''/'')[1]|int %}{% set x = strptime(now().year ~ ''-''
+        ~ m ~ ''-'' ~ d ~ '' 10:00'', ''%Y-%m-%d %H:%M'', none) %}{% if x is not none
+        and x.date() < now().date() %}{% set x = strptime((now().year+1) ~ ''-'' ~
+        m ~ ''-'' ~ d ~ '' 10:00'', ''%Y-%m-%d %H:%M'', none) %}{% endif %}{{ x.strftime(''%Y-%m-%d
+        %H:%M:%S'') if x is not none else '''' }}'
+  - else:
+    - action: input_datetime.set_datetime
+      data:
+        datetime: '{{ end_dt }}'
+      target:
+        entity_id: input_datetime.vacation_mode_off_date
+    - action: telegram_bot.send_message
+      data:
+        entity_id:
+        - notify.telegram_bot_700554930_618533989
+        message: '✅ Return set: {{ as_datetime(end_dt).strftime(''%a %b %-d'') }}.
+          Vacation mode ends at 10 AM that day (or sooner if you head home early).'
+    if:
+    - condition: template
+      value_template: '{{ end_dt == '''' }}'
+    then:
+    - action: telegram_bot.send_message
+      data:
+        entity_id:
+        - notify.telegram_bot_700554930_618533989
+        message: ❓ '{{ trigger.event.data.text }}' isn't a valid date. Try something
+          like 12/1.
+  mode: single
+- id: '1795665398123'
+  alias: Winnie save last temp and humidity
+  description: Keeps the last real temperature and humidity reading from the Winnebago
+    ESP so the 'Winnie is down' alert can report it after the sensors go unavailable.
+  triggers:
+  - entity_id: sensor.motorhome_winnebago_temperature
+    id: temp
+    not_to:
+    - unavailable
+    - unknown
+    trigger: state
+  - entity_id: sensor.motorhome_winnebago_humidity
+    id: humidity
+    not_to:
+    - unavailable
+    - unknown
+    trigger: state
+  conditions: []
+  actions:
+  - choose:
+    - conditions:
+      - condition: trigger
+        id: temp
+      sequence:
+      - action: input_number.set_value
+        data:
+          value: '{{ trigger.to_state.state | float }}'
+        target:
+          entity_id: input_number.winnie_last_temp
+    - conditions:
+      - condition: trigger
+        id: humidity
+      sequence:
+      - action: input_number.set_value
+        data:
+          value: '{{ trigger.to_state.state | float }}'
+        target:
+          entity_id: input_number.winnie_last_humidity
+  max: 10
+  mode: queued
+- id: '1795699226934'
+  alias: Frigate Status
+  description: Telegram alert when Frigate goes offline (MQTT frigate/available) for
+    60s+, and again when it comes back. Ignores quick restarts and the retained 'online'
+    message on HA restart.
+  triggers:
+  - payload: offline
+    topic: frigate/available
+    trigger: mqtt
+  conditions: []
+  actions:
+  - alias: Wait up to 60s for Frigate to come back (config-save restart)
+    continue_on_timeout: true
+    timeout:
+      seconds: 60
+    wait_for_trigger:
+    - payload: online
+      topic: frigate/available
+      trigger: mqtt
+  - alias: Came back within 60s - quick restart, no alert
+    if:
+    - condition: template
+      value_template: '{{ wait.trigger is not none }}'
+    then:
+    - stop: Frigate restarted quickly
+  - action: notify.send_message
+    data:
+      message: "\U0001F4F9Frigate: offline\U0001F4F9"
+    target:
+      entity_id: notify.telegram_bot_700554930_618533989
+  - alias: Wait for Frigate to come back
+    wait_for_trigger:
+    - payload: online
+      topic: frigate/available
+      trigger: mqtt
+  - action: notify.send_message
+    data:
+      message: "\U0001F4F9Frigate: online\U0001F4F9"
+    target:
+      entity_id: notify.telegram_bot_700554930_618533989
+  max_exceeded: silent
   mode: single
